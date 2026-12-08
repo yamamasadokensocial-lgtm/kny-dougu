@@ -19,11 +19,48 @@
   iframe { display: block; border: 0; width: 100%; height: 100%; }
   #load { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
           font: 600 15px -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #8a8f98; background: inherit; }
+
+  /* はじめて開いたときだけ出す「ホーム画面に追加」の案内 */
+  #a2hs { position: fixed; inset: 0; z-index: 10; display: none; align-items: flex-end; justify-content: center;
+          background: rgba(0,0,0,.38); font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  #a2hs.on { display: flex; }
+  #a2hs .card { width: 100%; max-width: 480px; box-sizing: border-box; margin: 0 10px calc(10px + env(safe-area-inset-bottom));
+          background: #fff; color: #18181b; border-radius: 26px; padding: 22px 20px 16px; box-shadow: 0 20px 50px -10px rgba(0,0,0,.35);
+          animation: up .28s cubic-bezier(.2,.8,.2,1); }
+  @keyframes up { from { transform: translateY(40px); opacity: 0 } to { transform: none; opacity: 1 } }
+  #a2hs .head { display: flex; align-items: center; gap: 14px; }
+  #a2hs .head img { width: 56px; height: 56px; border-radius: 14px; box-shadow: 0 4px 12px rgba(76,110,245,.35); }
+  #a2hs h2 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
+  #a2hs .sub { margin: 3px 0 0; font-size: 13px; color: #71717a; line-height: 1.45; }
+  #a2hs ol { margin: 16px 0 0; padding: 0; list-style: none; counter-reset: s; }
+  #a2hs li { counter-increment: s; display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 14px;
+          background: #f4f5f8; font-size: 14.5px; line-height: 1.45; margin-top: 8px; }
+  #a2hs li::before { content: counter(s); flex: 0 0 24px; height: 24px; border-radius: 50%; background: #4c6ef5; color: #fff;
+          font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  #a2hs li svg { width: 19px; height: 19px; vertical-align: -4px; margin: 0 2px; stroke: #4c6ef5; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #a2hs b { font-weight: 700; }
+  #a2hs .btns { display: flex; gap: 8px; margin-top: 16px; }
+  #a2hs button { flex: 1; height: 48px; border: 0; border-radius: 999px; font-family: inherit; font-weight: 600; font-size: 15px; cursor: pointer; }
+  #a2hs .pri { background: #4c6ef5; color: #fff; }
+  #a2hs .sec { background: #f1f2f5; color: #3f3f46; }
+  #a2hs .pri[hidden] { display: none; }
+  body.dark #a2hs .card { background: #1a1b1f; color: #f4f4f5; }
+  body.dark #a2hs li { background: #24262b; }
+  body.dark #a2hs .sub { color: #a1a1aa; }
+  body.dark #a2hs .sec { background: #2a2c31; color: #e4e4e7; }
 </style>
 </head>
 <body>
 <div id="load">読み込み中…</div>
 <iframe id="app" title="KNY 道具持ち出し管理" allow="clipboard-write"></iframe>
+<div id="a2hs" role="dialog" aria-modal="true" aria-labelledby="a2hsT">
+  <div class="card">
+    <div class="head"><img src="icon-180.png" alt="">
+      <div><h2 id="a2hsT">ホーム画面に追加しましょう</h2><p class="sub">次からはアイコンをタップするだけで、アプリのように全画面で開けます。</p></div></div>
+    <ol id="a2hsSteps"></ol>
+    <div class="btns"><button class="sec" id="a2hsLater">閉じる</button><button class="pri" id="a2hsAdd" hidden>ホーム画面に追加</button></div>
+  </div>
+</div>
 <script>
   // アプリ本体（Apps Script）。QRなどで付いてきた ?id=… &mode=… はそのまま渡す
   var APP = 'https://script.google.com/macros/s/AKfycbxwNjSWoXJlF-5c6fBrhYhsduf41LY3QGWrHdew8CY8R_jQyipV2Eb7JF32l24Y5L27FQ/exec';
@@ -35,12 +72,50 @@
     var c = dark ? '#0f1012' : '#f6f7f9';
     document.body.style.background = c; document.documentElement.style.background = c;
     document.querySelector('meta[name="theme-color"]').setAttribute('content', c);
+    document.body.classList.toggle('dark', !!dark);
     try { localStorage.setItem('kny_wrap_dark', dark ? '1' : ''); } catch (e) {}
   }
   try { paint(localStorage.getItem('kny_wrap_dark') === '1'); } catch (e) {}
   window.addEventListener('message', function (e) {
     if (e.data && (e.data.knyTheme === 'dark' || e.data.knyTheme === 'light')) paint(e.data.knyTheme === 'dark');
   });
+  // 「ホーム画面に追加」の案内：ブラウザで初めて開いたときだけ。ホーム画面から開いたら二度と出さない
+  (function () {
+    var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                  set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+    var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+    if (standalone) { store.set('kny_a2hs', 'installed'); return; }
+    if (store.get('kny_a2hs')) return;  // 一度出した（閉じた／追加した）
+    var ua = navigator.userAgent;
+    var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    var android = /Android/.test(ua);
+    if (!ios && !android) return;  // パソコンでは出さない
+    var inApp = /Line\/|FBAN|FBAV|Instagram/.test(ua);
+    var SHARE = '<svg viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
+    var PLUS = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
+    var DOTS = '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>';
+    var steps;
+    if (inApp) {
+      steps = ['右上（または右下）のメニューから <b>「ブラウザで開く」</b> を押す',
+               ios ? 'Safari で開いたら、下の共有ボタン ' + SHARE + ' →<b>「ホーム画面に追加」</b>' : 'Chrome で開いたら、右上の ' + DOTS + ' →<b>「ホーム画面に追加」</b>'];
+    } else if (ios) {
+      steps = ['画面下（または上）の共有ボタン ' + SHARE + ' を押す',
+               '下にスクロールして <b>「ホーム画面に追加」</b> ' + PLUS + ' を押す',
+               '右上の <b>「追加」</b> を押す'];
+    } else {
+      steps = ['右上の ' + DOTS + ' を押す', '<b>「ホーム画面に追加」</b>（または「アプリをインストール」）を押す', '<b>「追加」</b>（インストール）を押す'];
+    }
+    var box = document.getElementById('a2hs'), addBtn = document.getElementById('a2hsAdd');
+    document.getElementById('a2hsSteps').innerHTML = steps.map(function (s) { return '<li><span>' + s + '</span></li>'; }).join('');
+    function close() { box.classList.remove('on'); store.set('kny_a2hs', 'shown'); }
+    document.getElementById('a2hsLater').onclick = close;
+    // Android の Chrome は、ボタン1つで追加できる
+    var deferred = null;
+    window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; addBtn.hidden = false; });
+    addBtn.onclick = function () { if (!deferred) return; deferred.prompt(); deferred.userChoice.then(function () { deferred = null; close(); }); };
+    window.addEventListener('appinstalled', function () { store.set('kny_a2hs', 'installed'); box.classList.remove('on'); });
+    setTimeout(function () { box.classList.add('on'); }, 600);
+  })();
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () {}); }
 </script>
 </body>
