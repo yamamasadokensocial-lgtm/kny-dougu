@@ -48,6 +48,36 @@
   body.dark #a2hs li { background: #24262b; }
   body.dark #a2hs .sub { color: #a1a1aa; }
   body.dark #a2hs .sec { background: #2a2c31; color: #e4e4e7; }
+
+  /* QR連続読み取り */
+  #scan { position: fixed; inset: 0; z-index: 20; background: #000; display: none; flex-direction: column;
+          font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #fff; }
+  #scan.on { display: flex; }
+  #scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #scan .top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between;
+          padding: calc(12px + env(safe-area-inset-top)) 16px 12px; background: linear-gradient(rgba(0,0,0,.55), transparent); }
+  #scan .top b { font-size: 16px; }
+  #scan .x { width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff; font-size: 22px; line-height: 40px; }
+  #scan .frame { position: relative; z-index: 1; margin: auto; width: min(68vw, 300px); aspect-ratio: 1; border-radius: 28px;
+          box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); transition: box-shadow .15s; }
+  #scan .frame::before { content: ""; position: absolute; inset: 0; border-radius: 28px; border: 3px solid rgba(255,255,255,.9); transition: border-color .15s; }
+  #scan.ok .frame::before { border-color: #40c057; }
+  #scan.ng .frame::before { border-color: #fd7e14; }
+  #scan .panel { position: relative; z-index: 2; margin: 0 10px calc(10px + env(safe-area-inset-bottom)); background: #fff; color: #18181b;
+          border-radius: 24px; padding: 16px; }
+  #scan .msg { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; line-height: 1.4; }
+  #scan .msg .dot { flex: 0 0 28px; height: 28px; border-radius: 50%; background: #e9ecef; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; }
+  #scan .msg.ok .dot { background: #40c057; color: #fff; }
+  #scan .msg.ng .dot { background: #fd7e14; color: #fff; }
+  #scan .msg small { display: block; color: #71717a; font-size: 12.5px; }
+  #scan .cnt { font-size: 13px; color: #71717a; margin: 10px 0 0; }
+  #scan .cnt b { font-size: 22px; color: #18181b; margin-right: 2px; }
+  #scan .done { width: 100%; height: 50px; margin-top: 12px; border: 0; border-radius: 999px; background: #4c6ef5; color: #fff;
+          font-family: inherit; font-weight: 600; font-size: 16px; }
+  #scan .err { position: relative; z-index: 2; margin: auto 24px; text-align: center; font-size: 15px; line-height: 1.6; }
+  body.dark #scan .panel { background: #1a1b1f; color: #f4f4f5; }
+  body.dark #scan .msg .dot { background: #2a2c31; }
+  body.dark #scan .cnt b { color: #f4f4f5; }
 </style>
 </head>
 <body>
@@ -112,6 +142,130 @@
     addBtn.onclick = function () { if (!deferred) return; deferred.prompt(); deferred.userChoice.then(function () { deferred = null; close(); }); };
     window.addEventListener('appinstalled', close);
     setTimeout(function () { box.classList.add('on'); }, 600);
+  })();
+  // ===== QR連続読み取り（アプリの「QRで読む」から開く。カメラはこのページで動かす） =====
+  (function () {
+    var appWin = null;           // アプリ本体の画面（あいさつを受けた相手）
+    var box = null, video = null, stream = null, timer = null, mode = 'take', seq = 0, busy = false;
+    var lastText = '', lastAt = 0, count = 0, detector = null, canvas = null, ctx2 = null, audio = null;
+    window.addEventListener('message', function (e) {
+      var d = e.data; if (!d) return;
+      if (d.knyHello) {
+        if (/\.googleusercontent\.com$/.test(e.origin) || e.origin === location.origin || e.origin === 'null') {
+          appWin = e.source; try { appWin.postMessage({ knyWrap: 1 }, '*'); } catch (x) {}
+        }
+        return;
+      }
+      if (e.source !== appWin) return;
+      if (d.knyScanOpen) open(d.knyScanOpen === 'back' ? 'back' : 'take');
+      if (d.knyScanRes && d.seq === seq) shown(d.knyScanRes);
+    });
+    function el(h) { var t = document.createElement('div'); t.innerHTML = h; return t.firstChild; }
+    function build() {
+      box = el('<div id="scan" role="dialog" aria-modal="true"><video playsinline muted autoplay></video>' +
+        '<div class="top"><b id="scT"></b><button class="x" id="scX" aria-label="閉じる">×</button></div>' +
+        '<div class="frame"></div>' +
+        '<div class="panel"><div class="msg" id="scM"><span class="dot">QR</span><span>ラベルのQRを枠に入れてください</span></div>' +
+        '<div class="cnt" id="scC"></div><button class="done" id="scD">完了</button></div></div>');
+      document.body.appendChild(box);
+      video = box.querySelector('video');
+      box.querySelector('#scX').onclick = finish;
+      box.querySelector('#scD').onclick = finish;
+    }
+    function beep(ok) {
+      try {
+        audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+        if (audio.state === 'suspended') audio.resume();
+        var t = audio.currentTime;
+        [0, ok ? -1 : 0.16].forEach(function (off) {
+          if (off < 0) return;
+          var o = audio.createOscillator(), g = audio.createGain();
+          o.frequency.value = ok ? 1760 : 440; o.connect(g); g.connect(audio.destination);
+          g.gain.setValueAtTime(0.25, t + off); g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.12);
+          o.start(t + off); o.stop(t + off + 0.13);
+        });
+      } catch (e) {}
+      try { navigator.vibrate && navigator.vibrate(ok ? 60 : [40, 60, 40]); } catch (e) {}
+    }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function shown(r) {
+      busy = false;
+      var m = box.querySelector('#scM');
+      m.className = 'msg ' + (r.ok ? 'ok' : 'ng');
+      m.innerHTML = '<span class="dot">' + (r.ok ? '✓' : '!') + '</span><span>' + (r.name ? '<b>' + esc(r.name) + '</b>' : '') +
+        '<small>' + (r.ok ? '追加しました' : esc(r.msg || '')) + '</small></span>';
+      if (r.ok) { count = r.count; paintCount(); }
+      box.classList.remove('ok', 'ng'); void box.offsetWidth; box.classList.add(r.ok ? 'ok' : 'ng');
+      beep(r.ok && !r.dup);
+      setTimeout(function () { box.classList.remove('ok', 'ng'); }, 700);
+    }
+    function paintCount() {
+      box.querySelector('#scC').innerHTML = count ? '<b>' + count + '</b>点 ' + (mode === 'back' ? 'を返す道具に選びました' : 'を持ち出す道具に選びました') : '';
+    }
+    function loadJsQR(cb) {
+      if (window.jsQR) return cb();
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
+      s.onload = cb; s.onerror = function () { fatal('読み取りの準備ができませんでした。電波のよい所でもう一度開いてください。'); };
+      document.head.appendChild(s);
+    }
+    function fatal(t) {
+      if (!box) return;
+      var p = box.querySelector('.frame'); if (p) p.style.display = 'none';
+      var m = box.querySelector('#scM'); m.className = 'msg ng'; m.innerHTML = '<span class="dot">!</span><span>' + esc(t) + '</span>';
+    }
+    function open(m) {
+      mode = m; count = 0; lastText = ''; busy = false;
+      if (!box) build();
+      box.querySelector('#scT').textContent = mode === 'back' ? '返す道具を読み取る' : '持ち出す道具を読み取る';
+      box.querySelector('#scM').className = 'msg';
+      box.querySelector('#scM').innerHTML = '<span class="dot">QR</span><span>ラベルのQRを枠に入れてください<small>続けて何個でも読めます</small></span>';
+      box.querySelector('.frame').style.display = '';
+      paintCount(); box.classList.add('on');
+      try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return fatal('この画面ではカメラが使えません。ホーム画面のアイコンか、Safari・Chromeで開いてください。');
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+        .then(function (st) {
+          stream = st; video.srcObject = st; video.play().catch(function () {});
+          if ('BarcodeDetector' in window) {
+            try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
+          }
+          if (detector) loop(); else loadJsQR(loop);
+        })
+        .catch(function () { fatal('カメラを使えませんでした。カメラの使用を「許可」にしてから、もう一度「QRで読む」を押してください。'); });
+    }
+    function found(text) {
+      var now = Date.now();
+      if (busy || (text === lastText && now - lastAt < 2500)) return;
+      lastText = text; lastAt = now; busy = true; seq++;
+      try { appWin.postMessage({ knyScan: text, mode: mode, seq: seq }, '*'); } catch (e) { busy = false; }
+      setTimeout(function () { busy = false; }, 3000);  // 返事が来ないときの保険
+    }
+    function loop() {
+      clearInterval(timer);
+      canvas = canvas || document.createElement('canvas'); ctx2 = ctx2 || canvas.getContext('2d', { willReadFrequently: true });
+      timer = setInterval(function () {
+        if (!stream || video.readyState < 2 || busy) return;
+        if (detector) {
+          detector.detect(video).then(function (rs) { if (rs && rs[0]) found(rs[0].rawValue); }).catch(function () {});
+          return;
+        }
+        var vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
+        var side = Math.min(vw, vh) * 0.8, sx = (vw - side) / 2, sy = (vh - side) / 2, n = 480;
+        canvas.width = n; canvas.height = n;
+        ctx2.drawImage(video, sx, sy, side, side, 0, 0, n, n);
+        var img = ctx2.getImageData(0, 0, n, n);
+        var r = window.jsQR && jsQR(img.data, n, n, { inversionAttempts: 'dontInvert' });
+        if (r && r.data) found(r.data);
+      }, 180);
+    }
+    function finish() {
+      clearInterval(timer); timer = null;
+      if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+      if (video) video.srcObject = null;
+      box.classList.remove('on');
+      try { appWin && appWin.postMessage({ knyScanDone: mode }, '*'); } catch (e) {}
+    }
   })();
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () {}); }
 </script>
