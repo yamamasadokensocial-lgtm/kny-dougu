@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>KNY道具</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#f6f7f9">
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,11 +14,11 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
-  html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: #f6f7f9; overflow: hidden; }
   body { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); box-sizing: border-box; }
   iframe { display: block; border: 0; width: 100%; height: 100%; }
   #load { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-          font: 600 15px -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #8a8f98; background: #fff; }
+          font: 600 15px -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #8a8f98; background: inherit; }
 </style>
 </head>
 <body>
@@ -30,6 +30,17 @@
   var f = document.getElementById('app');
   f.addEventListener('load', function () { document.getElementById('load').style.display = 'none'; });
   f.src = APP + location.search;
+  // アプリ側で選んだ画面の色（ライト／ダーク）に、上の帯と背景を合わせる
+  function paint(dark) {
+    var c = dark ? '#0f1012' : '#f6f7f9';
+    document.body.style.background = c; document.documentElement.style.background = c;
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', c);
+    try { localStorage.setItem('kny_wrap_dark', dark ? '1' : ''); } catch (e) {}
+  }
+  try { paint(localStorage.getItem('kny_wrap_dark') === '1'); } catch (e) {}
+  window.addEventListener('message', function (e) {
+    if (e.data && (e.data.knyTheme === 'dark' || e.data.knyTheme === 'light')) paint(e.data.knyTheme === 'dark');
+  });
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () {}); }
 </script>
 </body>
