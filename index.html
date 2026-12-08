@@ -152,11 +152,19 @@
       var d = e.data; if (!d) return;
       if (d.knyHello) {
         if (/\.googleusercontent\.com$/.test(e.origin) || e.origin === location.origin || e.origin === 'null') {
-          appWin = e.source; try { appWin.postMessage({ knyWrap: 1 }, '*'); } catch (x) {}
+          appWin = e.source;
+          // アプリの保存内容（名前・現場・画面の色など）をこちらで預かっていれば返す
+          var st = {};
+          try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf('app:') === 0) st[k.slice(4)] = localStorage.getItem(k); } } catch (x) {}
+          try { appWin.postMessage({ knyWrap: 1, store: st }, '*'); } catch (x) {}
         }
         return;
       }
       if (e.source !== appWin) return;
+      if (d.knySet && typeof d.knySet.k === 'string' && d.knySet.k.indexOf('kny_tool_') === 0 && d.knySet.k !== 'kny_tool_admin') {
+        try { if (d.knySet.v) localStorage.setItem('app:' + d.knySet.k, String(d.knySet.v)); else localStorage.removeItem('app:' + d.knySet.k); } catch (x) {}
+        return;
+      }
       if (d.knyScanOpen) open(d.knyScanOpen === 'back' ? 'back' : 'take');
       if (d.knyScanRes && d.seq === seq) shown(d.knyScanRes);
     });
