@@ -20,7 +20,7 @@
   #load { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
           font: 600 15px -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: #8a8f98; background: inherit; }
 
-  /* はじめて開いたときだけ出す「ホーム画面に追加」の案内 */
+  /* ブラウザで開いたときに出す「ホーム画面に追加」の案内 */
   #a2hs { position: fixed; inset: 0; z-index: 10; display: none; align-items: flex-end; justify-content: center;
           background: rgba(0,0,0,.38); font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
   #a2hs.on { display: flex; }
@@ -79,13 +79,10 @@
   window.addEventListener('message', function (e) {
     if (e.data && (e.data.knyTheme === 'dark' || e.data.knyTheme === 'light')) paint(e.data.knyTheme === 'dark');
   });
-  // 「ホーム画面に追加」の案内：ブラウザで初めて開いたときだけ。ホーム画面から開いたら二度と出さない
+  // 「ホーム画面に追加」の案内：スマホのブラウザで開いたときは毎回出す。ホーム画面から開いたときは出さない
   (function () {
-    var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-                  set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
     var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
-    if (standalone) { store.set('kny_a2hs', 'installed'); return; }
-    if (store.get('kny_a2hs')) return;  // 一度出した（閉じた／追加した）
+    if (standalone) return;
     var ua = navigator.userAgent;
     var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
     var android = /Android/.test(ua);
@@ -107,13 +104,13 @@
     }
     var box = document.getElementById('a2hs'), addBtn = document.getElementById('a2hsAdd');
     document.getElementById('a2hsSteps').innerHTML = steps.map(function (s) { return '<li><span>' + s + '</span></li>'; }).join('');
-    function close() { box.classList.remove('on'); store.set('kny_a2hs', 'shown'); }
+    function close() { box.classList.remove('on'); }
     document.getElementById('a2hsLater').onclick = close;
     // Android の Chrome は、ボタン1つで追加できる
     var deferred = null;
     window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; addBtn.hidden = false; });
     addBtn.onclick = function () { if (!deferred) return; deferred.prompt(); deferred.userChoice.then(function () { deferred = null; close(); }); };
-    window.addEventListener('appinstalled', function () { store.set('kny_a2hs', 'installed'); box.classList.remove('on'); });
+    window.addEventListener('appinstalled', close);
     setTimeout(function () { box.classList.add('on'); }, 600);
   })();
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () {}); }
