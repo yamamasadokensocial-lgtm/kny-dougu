@@ -113,6 +113,7 @@
   (function () {
     var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
     if (standalone) return;
+    if (/[?&]id=/.test(location.search)) return;  // 道具のQRから開いたときは出さない（すぐ道具の画面を見せる）
     var ua = navigator.userAgent;
     var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
     var android = /Android/.test(ua);
@@ -165,7 +166,7 @@
         try { if (d.knySet.v) localStorage.setItem('app:' + d.knySet.k, String(d.knySet.v)); else localStorage.removeItem('app:' + d.knySet.k); } catch (x) {}
         return;
       }
-      if (d.knyScanOpen) open(d.knyScanOpen === 'back' ? 'back' : 'take');
+      if (d.knyScanOpen) open(d.knyScanOpen === 'back' || d.knyScanOpen === 'stk' ? d.knyScanOpen : 'take');
       if (d.knyScanRes && d.seq === seq) shown(d.knyScanRes);
     });
     function el(h) { var t = document.createElement('div'); t.innerHTML = h; return t.firstChild; }
@@ -208,7 +209,7 @@
       setTimeout(function () { box.classList.remove('ok', 'ng'); }, 700);
     }
     function paintCount() {
-      box.querySelector('#scC').innerHTML = count ? '<b>' + count + '</b>点 ' + (mode === 'back' ? 'を返す道具に選びました' : 'を持ち出す道具に選びました') : '';
+      box.querySelector('#scC').innerHTML = count ? '<b>' + count + '</b>点 ' + (mode === 'back' ? 'を返す道具に選びました' : mode === 'stk' ? 'を確認済みにしました' : 'を持ち出す道具に選びました') : '';
     }
     function loadJsQR(cb) {
       if (window.jsQR) return cb();
@@ -225,7 +226,7 @@
     function open(m) {
       mode = m; count = 0; lastText = ''; busy = false;
       if (!box) build();
-      box.querySelector('#scT').textContent = mode === 'back' ? '返す道具を読み取る' : '持ち出す道具を読み取る';
+      box.querySelector('#scT').textContent = mode === 'back' ? '返す道具を読み取る' : mode === 'stk' ? '棚卸し：倉庫の道具を読み取る' : '持ち出す道具を読み取る';
       box.querySelector('#scM').className = 'msg';
       box.querySelector('#scM').innerHTML = '<span class="dot">QR</span><span>ラベルのQRを枠に入れてください<small>続けて何個でも読めます</small></span>';
       box.querySelector('.frame').style.display = '';
