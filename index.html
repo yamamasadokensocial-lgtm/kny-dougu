@@ -78,6 +78,23 @@
   body.dark #scan .panel { background: #1a1b1f; color: #f4f4f5; }
   body.dark #scan .msg .dot { background: #2a2c31; }
   body.dark #scan .cnt b { color: #f4f4f5; }
+
+  /* 通知の許可（許可のボタンはこのページで押す必要がある） */
+  #pushAsk { position: fixed; inset: 0; z-index: 30; display: none; align-items: flex-end; justify-content: center;
+          background: rgba(0,0,0,.38); font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  #pushAsk.on { display: flex; }
+  #pushAsk .card { width: 100%; max-width: 480px; box-sizing: border-box; margin: 0 10px calc(10px + env(safe-area-inset-bottom));
+          background: #fff; color: #18181b; border-radius: 26px; padding: 22px 20px 16px; box-shadow: 0 20px 50px -10px rgba(0,0,0,.35);
+          animation: up .28s cubic-bezier(.2,.8,.2,1); }
+  #pushAsk h2 { margin: 0; font-size: 18px; }
+  #pushAsk p { margin: 8px 0 0; font-size: 14px; color: #52525b; line-height: 1.55; }
+  #pushAsk .btns { display: flex; gap: 8px; margin-top: 16px; }
+  #pushAsk button { flex: 1; height: 48px; border: 0; border-radius: 999px; font-family: inherit; font-weight: 600; font-size: 15px; cursor: pointer; }
+  #pushAsk .pri { background: #4c6ef5; color: #fff; }
+  #pushAsk .sec { background: #f1f2f5; color: #3f3f46; }
+  body.dark #pushAsk .card { background: #1a1b1f; color: #f4f4f5; }
+  body.dark #pushAsk p { color: #a1a1aa; }
+  body.dark #pushAsk .sec { background: #2a2c31; color: #e4e4e7; }
 </style>
 </head>
 <body>
@@ -90,6 +107,11 @@
     <ol id="a2hsSteps"></ol>
     <div class="btns"><button class="sec" id="a2hsLater">閉じる</button><button class="pri" id="a2hsAdd" hidden>ホーム画面に追加</button></div>
   </div>
+</div>
+<div id="pushAsk" role="dialog" aria-modal="true" aria-labelledby="pushT">
+  <div class="card"><h2 id="pushT">通知を受け取りますか</h2>
+    <p>返却日の前日や、返却予定を過ぎたときなどに、このスマホへお知らせが届きます。次に出る確認で<b>「許可」</b>を押してください。</p>
+    <div class="btns"><button class="sec" id="pushNo">やめる</button><button class="pri" id="pushYes">通知を許可する</button></div></div>
 </div>
 <script>
   // アプリ本体（Apps Script）。QRなどで付いてきた ?id=… &mode=… はそのまま渡す
@@ -164,6 +186,12 @@
       if (e.source !== appWin) return;
       if (d.knySet && typeof d.knySet.k === 'string' && d.knySet.k.indexOf('kny_tool_') === 0 && d.knySet.k !== 'kny_tool_admin') {
         try { if (d.knySet.v) localStorage.setItem('app:' + d.knySet.k, String(d.knySet.v)); else localStorage.removeItem('app:' + d.knySet.k); } catch (x) {}
+        return;
+      }
+      if (d.knyPush && window.KNYPUSH) {
+        var op = d.knyPush, w = appWin;
+        (op.op === 'subscribe' ? KNYPUSH.subscribe(op.key) : op.op === 'unsubscribe' ? KNYPUSH.unsubscribe() : KNYPUSH.state())
+          .then(function (r) { r = r || {}; r.id = op.id; r.op = op.op; try { w.postMessage({ knyPushRes: r }, '*'); } catch (x) {} });
         return;
       }
       if (d.knyScanOpen) open(d.knyScanOpen === 'back' || d.knyScanOpen === 'stk' ? d.knyScanOpen : 'take');
@@ -277,6 +305,52 @@
     }
   })();
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function () {}); }
+  // ===== 通知（Web Push）：購読はこのページで行い、宛先の情報だけアプリへ返す =====
+  window.KNYPUSH = (function () {
+    function ok() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+    function standalone() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+    function ios() { var ua = navigator.userAgent; return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1); }
+    function reg() { return navigator.serviceWorker.ready; }
+    function bytes(s) { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+    function same(a, b) { if (!a || !b) return false; a = new Uint8Array(a); if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+    function json(s) { return s ? JSON.parse(JSON.stringify(s)) : null; }
+    function state() {
+      if (!ok()) return Promise.resolve({ supported: false, standalone: standalone(), ios: ios() });
+      var late = new Promise(function (ok) { setTimeout(function () { ok(null); }, 3000); });
+      return Promise.race([reg(), late]).then(function (r) { if (!r) throw new Error('no sw'); return r.pushManager.getSubscription(); })
+        .then(function (s) { return { supported: true, standalone: standalone(), ios: ios(), permission: Notification.permission, sub: json(s) }; })
+        .catch(function () { return { supported: false, standalone: standalone(), ios: ios() }; });
+    }
+    function subscribe(key) {
+      if (!ok()) return Promise.resolve({ error: 'unsupported' });
+      var box = document.getElementById('pushAsk');
+      return new Promise(function (res) {
+        box.classList.add('on');
+        document.getElementById('pushNo').onclick = function () { box.classList.remove('on'); res({ error: 'cancel' }); };
+        // iPhone は、ボタンを押したその場で許可を求める必要がある
+        document.getElementById('pushYes').onclick = function () {
+          box.classList.remove('on');
+          var k = bytes(key);
+          Notification.requestPermission().then(function (p) {
+            if (p !== 'granted') return { error: 'denied' };
+            return reg().then(function (r) {
+              return r.pushManager.getSubscription().then(function (s) {
+                if (s && same(s.options && s.options.applicationServerKey, k)) return s;
+                return (s ? s.unsubscribe() : Promise.resolve()).then(function () { return r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k }); });
+              });
+            }).then(function (s) { return { sub: json(s) }; });
+          }).catch(function (e) { return { error: 'fail', msg: String((e && e.message) || e) }; }).then(res);
+        };
+      });
+    }
+    function unsubscribe() {
+      if (!ok()) return Promise.resolve({ ok: true });
+      return reg().then(function (r) { return r.pushManager.getSubscription(); })
+        .then(function (s) { return s ? s.unsubscribe() : true; }).then(function () { return { ok: true }; })
+        .catch(function (e) { return { ok: false, msg: String((e && e.message) || e) }; });
+    }
+    return { state: state, subscribe: subscribe, unsubscribe: unsubscribe };
+  })();
 </script>
 </body>
 </html>
